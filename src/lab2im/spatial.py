@@ -7,6 +7,12 @@ from .base import BaseTransform
 from .sample import sample_uniform
 from ._small_shape import get_small_shape
 
+from ._grid import (
+    create_identity_grid,
+    convert_grid_to_grid_for_grid_sample,
+    get_permutation_mappings
+)
+
 
 def create_affine_matrix_2d():
     pass
@@ -52,37 +58,6 @@ def create_affine_matrix_3d(rotation_angles, scaling_factors, shearing_factors):
     shearing_matrix = create_shearing_matrix_3d(shearing_factors)
     A = shearing_matrix @ rotation_matrix @ scaling_matrix
     return A
-
-
-def create_identity_grid(spatial_shape: tuple | torch.Tensor, indexing: ty.Literal['ij', 'xy']):
-    spatial_shape = tuple(spatial_shape)
-    half_size = [(spatial_shape[i] - 1) / 2 for i in range(len(spatial_shape))]
-    space = [torch.linspace(-half_size[i], half_size[i], steps=spatial_shape[i]) for i in range(len(spatial_shape))]
-    grid = torch.meshgrid(*space, indexing=indexing)
-    return torch.stack(grid, dim=-1)
-
-def convert_grid_to_grid_for_grid_sample(grid: torch.Tensor, original_shape, indexing: ty.Literal['ij', 'xy']):
-    """
-    :param indexing: whether the grid was constructed using `ij` or `xy` indexing. `torch.functional.grid_sample`
-    requires `xy` indexing, so there's that.
-    """
-    original_shape = torch.tensor(original_shape, dtype=grid.dtype, device=grid.device)
-    grid = grid / (original_shape / 2)
-    if indexing == "ij":
-        grid = torch.flip(grid, (grid.ndim - 1,))
-    return grid
-
-def get_permutation_mappings(spatial_shape) -> tuple[tuple, tuple]:
-    """
-    Given a spatial shape of [H W D], the deformation grid shape will be [H W D 3].
-
-    This function provides the tuples to be passed on to torch.Tensor.permute to map from [H W D 3] to [3 H W D],
-    as required by `grid_sample` or `interpolate`.
-    """
-    ndim = len(spatial_shape)
-    fwd_map = (ndim, *list(range(ndim)))
-    bwd_map = (*list(range(1, ndim+1)), 0)
-    return fwd_map, bwd_map
 
 
 def sss(svf: torch.Tensor, num_steps: int,
@@ -135,6 +110,7 @@ def sss(svf: torch.Tensor, num_steps: int,
         )[0]
         scaled = scaled.permute(permute_mapping_bwd)
     return scaled
+
 
 
 class SpatialTransform(BaseTransform):
@@ -271,6 +247,15 @@ class SpatialTransform(BaseTransform):
             f'Please pass your input data as 4D dimensional tensors. Got shape: {tuple(data.shape)}'
         )
         grid = params.get('grid')
+
+        # mps has not implemented nearest neighbor interpolation...
+        original_device = seg.device
+        if original_device.type == "mps":
+            seg = seg.cpu()
+            grid = grid.cpu()
+
+        # out_of_bounds_pct = ((grid < -1) | (grid > 1)).float().mean().item() * 100
+        # print(f"Warning: {out_of_bounds_pct:.2f}% of the patch is sampling outside the bounds!")
         # from Gemini as well, use nearest for interpolating the segmentation,
         # with out-of-bounds points being given a zero value
         seg = F.grid_sample(
@@ -280,7 +265,7 @@ class SpatialTransform(BaseTransform):
             padding_mode='zeros',
             align_corners=False
         )[0]
-        data[self.segmentation_key] = seg.long()
+        data[self.segmentation_key] = seg.to(device=original_device, dtype=torch.long)
         return data
 
 

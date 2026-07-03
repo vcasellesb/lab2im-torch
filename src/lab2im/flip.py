@@ -65,21 +65,29 @@ class FlipTransform(BaseTransform):
 
         candidate_axes = [ax_codes.index(self.axis_map[v]) for v in self.flip_axes]
 
+        lut = swap_labels = None
         flip = torch.rand(len(candidate_axes)) < self.p_per_axis
         if not torch.any(flip):
-            return {'flip_axes': torch.tensor([]), 'lut': False}
+            return {'flip_axes': torch.tensor([]), 'lut': lut, 'swap_labels': swap_labels}
 
-        # if we do two flips, then we are essentially doing a 180 rotation, therefore
-        # we no need to swap labels
-        lut = None
-        swap_labels = torch.sum(flip).item() % 2 != 0
+        # if right/left labels have not been specified or we do an odd number of flips –
+        # e.g. two flips is essentially doing a 180 rotation – therefore we no need to swap labels
+        # and can skip computations
+        right_labels = self.right_labels
+        left_labels = self.left_labels
+        has_lateral_labels = (
+            len(right_labels) > 0 and len(left_labels) > 0
+        )
+        swap_labels = has_lateral_labels and torch.sum(flip).item() % 2 != 0
         if swap_labels:
             # we construct lut
             seg_vals = torch.unique(seg.ravel())
             max_label = self.get_max_label(seg_vals)
             lut = torch.arange(0, max_label+1, dtype=torch.long, device=seg.device)
-            lut[self.right_labels] = self.left_labels
-            lut[self.left_labels] = self.right_labels
+            right_labels = right_labels.to(seg.device)
+            left_labels = left_labels.to(seg.device)
+            lut[right_labels] = left_labels
+            lut[left_labels] = right_labels
 
         flip_axes = torch.as_tensor([candidate_axes[i] for i in range(len(candidate_axes)) if flip[i]], dtype=torch.long)
         return {'flip_axes': flip_axes, 'lut': lut, 'swap_labels': swap_labels}
@@ -89,9 +97,10 @@ class FlipTransform(BaseTransform):
         flip_axes: torch.Tensor = params.get('flip_axes')
         if len(flip_axes) == 0:
             return data
-        seg = data[self.segmentation_key].clone().long()
+        seg = data[self.segmentation_key]
         if params.get('swap_labels'):
             lut = params.get('lut')
+            seg = seg.long()
             seg = lut[seg]
 
         flip_axes = (flip_axes + 1).long().tolist()
