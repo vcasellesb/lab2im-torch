@@ -47,7 +47,7 @@ class SampleGMM(BaseTransform):
         means_lut, stds_lut = params.get('means'), params.get('stds')
         means_map = means_lut[:, seg]
         stds_map = stds_lut[:, seg]
-        data[self.image_key] = torch.randn(out_shape, dtype=torch.float32) * stds_map + means_map
+        data[self.image_key] = torch.randn(out_shape, dtype=torch.float32, device=seg.device) * stds_map + means_map
         return data
 
 
