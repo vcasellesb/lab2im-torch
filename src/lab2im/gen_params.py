@@ -14,7 +14,7 @@ class GenerationParams:
     rotation_bounds: UniformBounds = (-15 * math.pi / 180, 15 * math.pi / 180)
     scaling_bounds: UniformBounds = (0.8, 1.2)
     shearing_bounds: UniformBounds = (-0.02, 0.02)
-    translation_bounds: UniformBounds = (0, 0) # I would like to change this
+    translation_bounds: UniformBounds = (-15, 15) # I would like to change this
     ## Nonlin:
     svf_std_bounds: UniformBounds = (0, 4.)
     small_svf_size: _ShapeLike | None = None
@@ -43,7 +43,7 @@ class GenerationParams:
     same_bias_field_per_channel: bool = False
 
     # Gaussian Noise
-    noise_std_bounds: UniformBounds = (0, 0.1)
+    noise_std_bounds: UniformBounds = (0, 15)
     noise_equal_for_all_channels: bool = False
     p_noise: float = 0.95
 

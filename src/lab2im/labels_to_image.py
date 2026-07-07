@@ -9,7 +9,7 @@ from . import (
     gamma
 )
 
-from ._gen_params import GenerationParams
+from .gen_params import GenerationParams
 
 from .base import RandomTransform
 from .compose import ComposeTransforms
