@@ -34,8 +34,8 @@ label = nib.load(...)
 # Important: pass segmentations as 4D pytorch tensors
 data = torch.from_numpy(np.asarray(label.dataobj))[None]
 # Also, either reorient your image to RAS, or pass the following parameter to the pipeline.
-# It is used to determine which axis to do flips on (since the human body tends to be only)
-# symmetric in the R/L axis
+# It is used to determine which axis to do flips on (since the human body tends to be only
+# symmetric in the R/L axis)
 axis_codes = nib.aff2axcodes(label.affine)
 input_resolution = label.header.get_zooms()
 lab2im = LabelsToImage(GenerationParams())
