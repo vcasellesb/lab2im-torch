@@ -244,7 +244,7 @@ class SpatialTransform(BaseTransform):
     def apply(self, data, **params):
         seg = data.get(self.segmentation_key).clone().float()
         assert seg.ndim > 3, (
-            f'Please pass your input data as 4D dimensional tensors. Got shape: {tuple(data.shape)}'
+            f'Please pass your input data as 4D dimensional tensors. Got shape: {tuple(seg.shape)}'
         )
         grid = params.get('grid')
 
