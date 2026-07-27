@@ -14,21 +14,20 @@ class NoiseAdditionTransform(BaseTransform):
         num_channels = max((not self.equal_for_all_channels) * image.shape[0], 1)
         std_shape = [num_channels] + [1] * (image.ndim-1)
         std = torch.empty(std_shape, dtype=torch.float32, device=image.device).uniform_(*self.noise_std_bounds)
-        noise = torch.empty_like(image).normal_(std=std)
+        noise = torch.randn_like(image) * std
         return {'noise': noise}
 
     def apply(self, data, **params):
-        noise = params.get('noise')
-        data[self.image_key] += noise
+        data[self.image_key].add_(params.get('noise'))
         return data
 
 
 if __name__ == "__main__":
     data = torch.randn(size=(2, 128, 128, 128))
     transf = NoiseAdditionTransform((0, 30), equal_for_all_channels=False)
-    print(transf({'image': data}).shape)
+    print(transf(**{'im': data})['im'].shape)
 
 
     data = torch.randn(size=(2, 128, 128, 128))
     transf = NoiseAdditionTransform((0, 30), equal_for_all_channels=True)
-    print(transf({'image': data}).shape)
+    print(transf(**{'im': data})['im'].shape)
