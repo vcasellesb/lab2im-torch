@@ -11,7 +11,9 @@ class NormalizationTransform(BaseTransform):
                  method: ty.Literal["zscore", "nonorm", "minmax"] | None
                  ):
 
-        self.epsilon = torch.tensor([1e-8])
+        if method is not None:
+            method = method.lower()
+
         mapping = {
             'zscore': self._zscore_norm,
             'minmax': self._minmax_norm,
@@ -19,7 +21,10 @@ class NormalizationTransform(BaseTransform):
             None: self._no_norm
         }
 
-        self.fn = mapping[method.lower()]
+        self.fn = mapping[method]
+
+        self.epsilon = 1e-8
+
 
     def _no_norm(self, data, axis):
         return data
@@ -27,13 +32,13 @@ class NormalizationTransform(BaseTransform):
     def _zscore_norm(self, data: torch.Tensor, axis: tuple[int]):
         mean = data.mean(dim=axis, keepdim=True)
         std = data.std(dim=axis, keepdim=True)
-        denom = torch.maximum(std, self.epsilon.to(data.device))
-        return (data - mean) / denom
+        std.clamp_(min=self.epsilon)
+        return (data - mean) / std
 
     def _minmax_norm(self, data: torch.Tensor, axis: tuple[int]):
         _min = data.amin(dim=axis, keepdim=True)
-        _max = data.amax(dim=axis, keepdim=True)
-        denom = torch.maximum(_max - _min, self.epsilon.to(data.device))
+        denom = data.amax(dim=axis, keepdim=True) - _min
+        denom.clamp_(min=self.epsilon)
         return (data - _min) / denom
 
     def get_parameters(self, data):
@@ -41,8 +46,7 @@ class NormalizationTransform(BaseTransform):
 
     def apply(self, data, **params):
         img = data[self.image_key]
-        axis = tuple(range(1, img.ndim))
-        data[self.image_key] = self.fn(img, axis)
+        data[self.image_key] = self.fn(img, tuple(range(1, img.ndim)))
         return data
 
 

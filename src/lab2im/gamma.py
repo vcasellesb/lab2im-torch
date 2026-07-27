@@ -15,19 +15,18 @@ class GammaTransform(BaseTransform):
         """
 
         self.gamma_std = gamma_std
-        self.epsilon = 1e-7
 
 
     def get_parameters(self, data):
         img = data.get(self.image_key)
         gamma_size = (img.shape[0], *((1,) * (img.ndim-1)))
-        gammas = torch.randn(size=gamma_size, device=img.device) * self.gamma_std
+        gammas = torch.empty(gamma_size, device=img.device).normal_(std=self.gamma_std)
         gammas.exp_()
         return {'gammas': gammas}
 
 
     def apply(self, data, **params):
-        img: torch.Tensor = data[self.image_key]
+        img = data[self.image_key]
         img.pow_(params['gammas'])
         data[self.image_key] = img
         return data

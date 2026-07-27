@@ -1,6 +1,5 @@
 import torch
 
-from .sample import sample_uniform
 from .base import BaseTransform
 
 
@@ -14,8 +13,8 @@ class NoiseAdditionTransform(BaseTransform):
         image = data.get(self.image_key)
         num_channels = max((not self.equal_for_all_channels) * image.shape[0], 1)
         std_shape = [num_channels] + [1] * (image.ndim-1)
-        std = sample_uniform(std_shape, *self.noise_std_bounds, dtype=torch.float32, device=image.device)
-        noise = torch.randn_like(image) * std
+        std = torch.empty(std_shape, dtype=torch.float32, device=image.device).uniform_(*self.noise_std_bounds)
+        noise = torch.empty_like(image).normal_(std=std)
         return {'noise': noise}
 
     def apply(self, data, **params):
