@@ -26,9 +26,7 @@ class GammaTransform(BaseTransform):
 
 
     def apply(self, data, **params):
-        img = data[self.image_key]
-        img.pow_(params['gammas'])
-        data[self.image_key] = img
+        data[self.image_key].pow_(params['gammas'])
         return data
 
 
