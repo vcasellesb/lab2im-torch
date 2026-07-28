@@ -1,7 +1,6 @@
 import torch
 import torch.nn.functional as F
 
-from .sample import sample_uniform
 from .base import BaseTransform
 from ._small_shape import get_small_shape
 
@@ -11,7 +10,7 @@ class BiasFieldTransform(BaseTransform):
 
     def __init__(self,
                  std_bounds: tuple,
-                 small_bias_field_shape,
+                 small_bias_field_shape: int | tuple[int, ...] | None,
                  small_bias_field_factor: float | tuple[float, ...] | None,
                  same_bias_field_per_channel: bool
                  ):
@@ -40,24 +39,24 @@ class BiasFieldTransform(BaseTransform):
         return get_small_shape(tensor_shape, self.small_bias_field_shape, self.small_bias_field_factor)
 
 
-    def _sample_std(self, im: torch.Tensor):
+    def _sample_std(self, img: torch.Tensor):
         # we cannot simply sample a scalar as if we need to sample nchannel stds then when multiplying
         # with the random normal sample in get_parameters it will break due to different dimensions
-        std_shape = [1,] * im.ndim
+        std_shape = [1,] * img.ndim
         if not self.same_bias_field_per_channel:
-            std_shape[0] = im.shape[0]
-        return sample_uniform(std_shape, *self.std_bounds, dtype=im.dtype, device=im.device)
+            std_shape[0] = img.shape[0]
+        return torch.empty(std_shape, dtype=img.dtype, device=img.device).uniform_(*self.std_bounds)
 
 
     def get_parameters(self, data: dict):
-        image = data.get(self.image_key)
-        std = self._sample_std(image)
-        small_bias_shape = self._get_small_shape(image)
-        small_bias_field = torch.randn(small_bias_shape, dtype=image.dtype, device=image.device) * std
+        img = data.get(self.image_key)
+        std = self._sample_std(img)
+        small_bias_shape = self._get_small_shape(img)
+        small_bias_field = torch.randn(small_bias_shape, dtype=img.dtype, device=img.device) * std
 
         bias_field_full_shape = F.interpolate(
             small_bias_field[None],
-            size=image.shape[1:],
+            size=img.shape[1:],
             mode='trilinear',
             align_corners=False
         )[0]
@@ -77,7 +76,7 @@ if __name__ == "__main__":
                              same_bias_field_per_channel=False)
 
     data = torch.randn(size=(2, 128, 128, 128))
-    assert (bfc(data).shape) == data.shape
+    assert (bfc(im=data)['im'].shape) == data.shape
 
     bfc = BiasFieldTransform(std_bounds=(0, 20),
                              small_bias_field_factor=0.1,
@@ -85,7 +84,7 @@ if __name__ == "__main__":
                              same_bias_field_per_channel=False)
 
     data = torch.randn(size=(2, 128, 128, 128))
-    assert (bfc(data).shape) == data.shape
+    assert (bfc(im=data)['im'].shape) == data.shape
 
     bfc = BiasFieldTransform(std_bounds=(0, 20),
                              small_bias_field_factor=0.1,
@@ -93,4 +92,4 @@ if __name__ == "__main__":
                              same_bias_field_per_channel=True)
 
     data = torch.randn(size=(2, 128, 128, 128))
-    assert (bfc(data).shape) == data.shape
+    assert (bfc(im=data)['im'].shape) == data.shape
