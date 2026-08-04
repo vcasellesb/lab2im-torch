@@ -54,9 +54,9 @@ def create_shearing_matrix_3d(shearing_factors: torch.Tensor) -> torch.Tensor:
 
 def create_affine_matrix_3d(rotation_angles, scaling_factors, shearing_factors):
     rotation_matrix = create_rotation_matrix_3d(rotation_angles)
-    scaling_matrix = torch.diag(scaling_factors).to(rotation_matrix.dtype)
     shearing_matrix = create_shearing_matrix_3d(shearing_factors)
-    A = shearing_matrix @ rotation_matrix @ scaling_matrix
+    scaling_matrix = torch.diag(scaling_factors).to(rotation_matrix.dtype)
+    A = rotation_matrix @ shearing_matrix @ scaling_matrix
     return A
 
 
