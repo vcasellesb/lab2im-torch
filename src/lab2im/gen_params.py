@@ -14,7 +14,7 @@ class GenerationParams:
     rotation_bounds: UniformBounds = (-15 * math.pi / 180, 15 * math.pi / 180)
     scaling_bounds: UniformBounds = (0.8, 1.2)
     shearing_bounds: UniformBounds = (-0.02, 0.02)
-    translation_bounds: UniformBounds = (-0.1, 0.1) # these are in [-1, 1] space
+    translation_bounds: UniformBounds = (-0.1, 0.1) # these are in normalized [-1, 1] space
     ## Nonlin:
     svf_std_bounds: UniformBounds = (0, 4.)
     small_svf_size: _ShapeLike | None = None
@@ -49,6 +49,10 @@ class GenerationParams:
     noise_std_bounds: UniformBounds = (0, 15)
     same_noise_std_per_channel: bool = False
     p_noise: float = 0.95
+
+    # I only clip low numbers because I'd rather handle this behavior in the percentile
+    # normalization transform – SynthSeg does clipping with (0, 300)
+    clip_bounds: tuple[None | Number, None | Number] = (0, None)
 
     # Gamma
     gamma_std: float = 0.5

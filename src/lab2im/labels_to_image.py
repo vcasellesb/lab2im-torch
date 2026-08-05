@@ -6,7 +6,8 @@ from . import (
     noise,
     lowres,
     normalize,
-    gamma
+    gamma,
+    clip
 )
 
 from .gen_params import GenerationParams
@@ -70,8 +71,13 @@ class LabelsToImage:
         # very important, normalize to [0, 1] before Gaussian Blurring
         # in LowRes, otherwise we can create massive artifacts.
         # This simulates an intensity clipping+normalization step prior to resampling.
+        transforms.append(
+            clip.ClipTransform(clip_bounds=generation_parameters.clip_bounds)
+        )
+
+        # perc 30 returns image in [0, 1] range using .01 and .99 percentiles
         transforms.append(normalize.NormalizationTransform(
-            method='minmax'
+            method='perc'
         ))
 
         # now, since image is strictly in positive values, we can apply gamma
