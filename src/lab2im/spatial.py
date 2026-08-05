@@ -4,7 +4,6 @@ import torch
 import torch.nn.functional as F
 
 from .base import BaseTransform
-from .sample import sample_uniform
 from ._small_shape import get_small_shape
 
 from ._grid import (
@@ -18,21 +17,46 @@ def create_affine_matrix_2d():
     pass
 
 def create_rotation_matrix_3d(rotation_angles: torch.Tensor) -> torch.Tensor:
-    rotx, roty, rotz = rotation_angles
-    Rx = torch.tensor([[1, 0, 0],
-                       [0, torch.cos(rotx), -torch.sin(rotx)],
-                       [0, torch.sin(rotx), torch.cos(rotx)]])
-    Ry = torch.tensor([[torch.cos(roty), 0, torch.sin(roty)],
-                       [0, 1, 0],
-                       [-torch.sin(roty), 0, torch.cos(roty)]])
-    Rz = torch.tensor([[torch.cos(rotz), -torch.sin(rotz), 0],
-                       [torch.sin(rotz), torch.cos(rotz), 0],
-                       [0, 0, 1]])
+    B = rotation_angles.shape[0]
+    rotx, roty, rotz = rotation_angles.T.flatten().split(B)
+
+    identity = torch.eye(3, device=rotation_angles.device, dtype=rotation_angles.dtype).unsqueeze(0).repeat(B, 1, 1)
+
+    Rx = identity.clone()
+    Rx[:, 1, 1] = torch.cos(rotx)
+    Rx[:, 1, 2] = -torch.sin(rotx)
+    Rx[:, 2, 1] = torch.sin(rotx)
+    Rx[:, 2, 2] = torch.cos(rotx)
+
+    Ry = identity.clone()
+    Ry[:, 0, 0] = torch.cos(roty)
+    Ry[:, 0, 2] = torch.sin(roty)
+    Ry[:, 2, 0] = -torch.sin(roty)
+    Ry[:, 2, 2] = torch.cos(roty)
+
+    Rz = identity.clone()
+    Rz[:, 0, 0] = torch.cos(rotz)
+    Rz[:, 0, 1] = -torch.sin(rotz)
+    Rz[:, 1, 0] = torch.sin(rotz)
+    Rz[:, 1, 1] = torch.cos(rotz)
+
+    # Matrix multiplication naturally broadcasts across the batch dimension!
     return Rz @ Ry @ Rx
 
-def create_shearing_matrix_3d(shearing_factors: torch.Tensor) -> torch.Tensor:
 
-    shearing_matrix = torch.ones((3, 3), dtype=shearing_factors.dtype)
+def create_scaling_matrix_3d(scaling_factors: torch.Tensor) -> torch.Tensor:
+    B = scaling_factors.shape[0]
+    scaling_matrix = torch.zeros((B, 3, 3), dtype=scaling_factors.dtype, device=scaling_factors.device)
+
+    scx, scy, scz = scaling_factors.T.flatten().split(B)
+    scaling_matrix[:, 0, 0] = scx
+    scaling_matrix[:, 1, 1] = scy
+    scaling_matrix[:, 2, 2] = scz
+    return scaling_matrix
+
+
+def create_shearing_matrix_3d(shearing_factors: torch.Tensor) -> torch.Tensor:
+    B = shearing_factors.shape[0]
     # I follow Synthseg's specification, which maximizes randomness and not so much mathematical convention
     # I am transversing the 3x3 affine matrix row-first (omitting 1s, of course)
     (
@@ -42,20 +66,28 @@ def create_shearing_matrix_3d(shearing_factors: torch.Tensor) -> torch.Tensor:
         kyz,
         kzx,
         kzy
-    ) = shearing_factors
-    shearing_matrix[0, 1] = kxy
-    shearing_matrix[0, 2] = kxz
-    shearing_matrix[1, 0] = kyx
-    shearing_matrix[1, 2] = kyz
-    shearing_matrix[2, 0] = kzx
-    shearing_matrix[2, 1] = kzy
+    ) = shearing_factors.T.flatten().split(B)
+
+    shearing_matrix = (
+        torch.eye(3, dtype=shearing_factors.dtype, device=shearing_factors.device).unsqueeze(0).repeat(B, 1, 1)
+    )
+
+    shearing_matrix[:, 0, 1] = kxy
+    shearing_matrix[:, 0, 2] = kxz
+    shearing_matrix[:, 1, 0] = kyx
+    shearing_matrix[:, 1, 2] = kyz
+    shearing_matrix[:, 2, 0] = kzx
+    shearing_matrix[:, 2, 1] = kzy
     return shearing_matrix
 
 
 def create_affine_matrix_3d(rotation_angles, scaling_factors, shearing_factors):
+    """
+    Now all are batched tensors: [B, WHATEVER]
+    """
     rotation_matrix = create_rotation_matrix_3d(rotation_angles)
     shearing_matrix = create_shearing_matrix_3d(shearing_factors)
-    scaling_matrix = torch.diag(scaling_factors).to(rotation_matrix.dtype)
+    scaling_matrix = create_scaling_matrix_3d(scaling_factors)
     A = rotation_matrix @ shearing_matrix @ scaling_matrix
     return A
 
@@ -66,17 +98,17 @@ def sss(svf: torch.Tensor, num_steps: int,
         indexing: str = 'ij'
         ):
     """
-    :param svf: input stationary velocity field of shape [*`spatial_dims`, `ndims`]
+    :param svf: input stationary velocity field of shape [`B`, *`spatial_dims`, `ndims`]
     """
     # some sexy songs 4 u
     # Scale and square algorithm
     # we compose the num_step times downscaled (in magnitude) SVF with itself num_step times
     # to approximate its integration or exponential map
-    *spatial_shape, ndims = svf.shape
+    _, *spatial_shape, ndims = svf.shape
     if ndims != len(spatial_shape):
         msg = (
-            'Please provide the svf with shape [SPATIAL_DIM_1, SPATIAL_DIM_2, ..., SPATIAL_DIM_N, N].\n'
-            f'Got a tensor of shape: {spatial_shape + [ndims]}'
+            'Please provide the svf with shape [B, SPATIAL_DIM_1, SPATIAL_DIM_2, ..., SPATIAL_DIM_N, N].\n'
+            f'Got a tensor of shape: {svf.shape}'
         )
         raise ValueError(msg)
 
@@ -102,13 +134,14 @@ def sss(svf: torch.Tensor, num_steps: int,
 
         scaled = scaled.permute(permute_mapping_fwd)
         scaled += F.grid_sample(
-            scaled[None],
-            (identity_grid + for_grid_sample)[None],
+            scaled,
+            (identity_grid + for_grid_sample),
             mode=mode,
             padding_mode=padding_mode,
             align_corners=False
-        )[0]
+        )
         scaled = scaled.permute(permute_mapping_bwd)
+
     return scaled
 
 
@@ -150,7 +183,7 @@ class SpatialTransform(BaseTransform):
                              3: 'trilinear'}
 
 
-    def _get_identity_grid(self, shape: tuple | torch.Size):
+    def _get_identity_grid(self, shape: list | tuple | torch.Size):
         """
         Returns grid that is centered around `shape` center.
         """
@@ -164,10 +197,12 @@ class SpatialTransform(BaseTransform):
         return grid.clone()
 
 
-    def sample_random_deformation_field(self, spatial_shape, device, dtype) -> torch.Tensor:
+    def sample_random_deformation_field(self, B: int, spatial_shape: ty.Sequence[int], device, dtype) -> torch.Tensor:
         ndim = len(spatial_shape)
-        std = sample_uniform(1, *self.svf_std_bounds, dtype=dtype, device=device)
-        small_svf_size = get_small_shape([ndim, *spatial_shape], self.small_svf_size, self.small_svf_factor)
+        std = torch.empty((B, *tuple(1 for _ in range(ndim+1))), dtype=dtype, device=device).uniform_(*self.svf_std_bounds)
+        small_svf_size = (
+            get_small_shape(B, ndim, spatial_shape=spatial_shape, small_shape_absolute=self.small_svf_size, small_shape_factor=self.small_svf_factor)
+        )
         small_svf = (
             torch.randn(small_svf_size, dtype=dtype, device=device) * std
         )
@@ -180,25 +215,27 @@ class SpatialTransform(BaseTransform):
         #     return data.permute(permute_bwd)
         # Before I intiialized small_svf as [x, y, z, ndims]
         # now initialize it directly as [ndims, x, y, z] (as interpolate requires) and then bring it to what grid_sample requires
-        svf_full_size = F.interpolate(small_svf[None], size=spatial_shape, mode=self.mapping_zoom[ndim], align_corners=False)[0]
-        svf_full_size = svf_full_size.permute(*list(range(1, ndim+1)), 0)
+        svf_full_size = F.interpolate(small_svf, size=spatial_shape, mode=self.mapping_zoom[ndim], align_corners=False)
+        svf_full_size = svf_full_size.permute(0, *list(range(2, ndim+2)), 1) # [B C H W D] -> [B H W D C]
 
+        # get identity grid and duplicate it B times
+        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype)
+        identity_grid = identity_grid.unsqueeze(0).repeat(B, *tuple(1 for _ in range(ndim+1)))
         # from Gemini: use trilinear interpolation and border padding mode for interpolating
         # the deformation field. padding = border essentially means that points outside of original
         # grid are given the value of the border/edge
         # WHYY WHY THE FUCK DOES GRID_SAMPLE REQUIRE BILINEAR INTERPOLATION WHEN INTERPOLATING
         # A 3D IMAGE??
-        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype)
         offsets = sss(svf_full_size, self.sss_num_steps,
                       mode=self.mapping_zoom[ndim-1], padding_mode='border',
                       identity_grid=identity_grid, indexing=self._grid_indexing)
         return offsets
 
-    def get_affine_parameters(self, ndim: int) -> dict:
-        rotation_angles = sample_uniform(ndim, *self.rotation_bounds)
-        shearing_factors = sample_uniform((ndim * (ndim-1)), *self.shearing_bounds)
-        scaling_factors = sample_uniform(ndim, *self.scaling_bounds)
-        translation = sample_uniform(ndim, *self.translation_bounds)
+    def get_affine_parameters(self, B: int, ndim: int) -> dict:
+        rotation_angles = torch.empty((B, ndim)).uniform_(*self.rotation_bounds)
+        shearing_factors = torch.empty((B, ndim * (ndim-1))).uniform_(*self.shearing_bounds)
+        scaling_factors = torch.empty((B, ndim)).uniform_(*self.scaling_bounds)
+        translation = torch.empty((B, ndim)).uniform_(*self.translation_bounds)
 
         affine_matrix_params = {
             'rotation_angles': rotation_angles,
@@ -207,16 +244,16 @@ class SpatialTransform(BaseTransform):
         }
         return affine_matrix_params, translation
 
-    def create_affine_matrix(self, spatial_shape) -> tuple[torch.Tensor, torch.Tensor]:
+    def create_affine_matrix(self, B, spatial_shape) -> tuple[torch.Tensor, torch.Tensor]:
         ndim = len(spatial_shape)
-        affine_params, translation = self.get_affine_parameters(ndim)
+        affine_params, translation = self.get_affine_parameters(B, ndim)
         if ndim == 3:
             return create_affine_matrix_3d(**affine_params), translation
         return create_affine_matrix_2d(**affine_params), translation
 
     def get_parameters(self, data):
         seg = data.get(self.segmentation_key)
-        spatial_shape = seg.shape[1:]
+        B, *spatial_shape = seg.shape
         device = seg.device
         # the following code introduced a bug:
         # dtype = seg.dtype
@@ -224,29 +261,47 @@ class SpatialTransform(BaseTransform):
         dtype = torch.float32
 
         identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype)
+        # turn from H W D, 3 to B H W D 3
+        identity_grid = identity_grid.unsqueeze(0).repeat(B, *tuple(1 for _ in range(len(spatial_shape)+1)))
 
-        offsets = self.sample_random_deformation_field(spatial_shape, device, dtype)
+        offsets = self.sample_random_deformation_field(B, spatial_shape, device, dtype)
         # we subtract the mean displacement field so that its mean is 0
         # since we model translations separately this should be more correct - source: Gemini
-        offsets -= offsets.mean(dim=tuple(range(len(spatial_shape))), keepdim=True) # offsets is of dimension [X, Y, Z, 3]
+        offsets -= offsets.mean(dim=tuple(range(1, len(spatial_shape)+1)), keepdim=True) # offsets is of dimension [B, X, Y, Z, 3]
         grid = identity_grid + offsets
 
         # now get affine transform and apply it to current grid
-        affine_mat, translation_vector = self.create_affine_matrix(spatial_shape)
-        translation_vector = translation_vector.to(device=device, dtype=dtype)
+        affine_mat, translation_vector = self.create_affine_matrix(B, spatial_shape)
+        affine_mat = affine_mat.to(device=device, dtype=dtype)
         # grid stores each voxel's vector as a row vector, [x, y,(, z)]
         # then we have to manipulate affine's dimensionality to take that into account
-        affine_mat = affine_mat.T.to(device=device, dtype=dtype)
-        grid = torch.matmul(grid, affine_mat) + translation_vector
+        # instead of dealing manually with affine grid dimensionality mismatches, we rely
+        # on einsum. Essentially, we multiply each row vector in grid with the rows of affine matrix
+        # As we sum over c dimension, we are summing over the last dimension of affine, i.e., its columns.
+        grid = torch.einsum('b...c, bkc -> b...k', grid, affine_mat)
         grid = convert_grid_to_grid_for_grid_sample(grid, original_shape=spatial_shape, indexing=self._grid_indexing)
+
+        translation_vector = (
+            translation_vector.view(B, *tuple(1 for _ in range(len(spatial_shape))), len(spatial_shape)).to(device=device, dtype=dtype)
+        )
+        # since grid_sample requires xy indexing, if we generated the identity_grid with ij sampling, we
+        # have to flip the translation_vector last dimension order (from x y z to z y x)
+        # this does not matter, as all axes share the same uniform bounds, but we want to be as mathematically
+        # correct as my brain allows
+        if self._grid_indexing == "ij":
+            translation_vector = translation_vector.flip(dims=(-1,))
+        grid += translation_vector
         return {'grid': grid}
 
     def apply(self, data, **params):
-        seg = data.get(self.segmentation_key).clone().float()
-        assert seg.ndim > 3, (
+        seg = data.get(self.segmentation_key).clone()
+        assert seg.ndim == 4, (
             f'Please pass your input data as 4D dimensional tensors. Got shape: {tuple(seg.shape)}'
         )
         grid = params.get('grid')
+
+        # Add dummy channel dimension to make 5D
+        seg = seg.unsqueeze(1)
 
         # mps has not implemented nearest neighbor interpolation...
         original_device = seg.device
@@ -259,13 +314,13 @@ class SpatialTransform(BaseTransform):
         # from Gemini as well, use nearest for interpolating the segmentation,
         # with out-of-bounds points being given a zero value
         seg = F.grid_sample(
-            seg[None],
-            grid[None],
+            seg.float(),
+            grid,
             mode='nearest',
             padding_mode='zeros',
             align_corners=False
-        )[0]
-        data[self.segmentation_key] = seg.to(device=original_device, dtype=torch.long)
+        )
+        data[self.segmentation_key] = seg.squeeze(1).to(device=original_device, dtype=torch.long)
         return data
 
 
@@ -284,13 +339,22 @@ if __name__ == "__main__":
                                       small_svf_size=(10, 10, 10),
                                       small_svf_factor=None,
                                       svf_std_bounds=(0, 2),
-                                      sss_num_steps=6,
-                                      interp_mode='nearest',
-                                      padding_mode='zeros'
+                                      sss_num_steps=6
                                       )
 
-    label = nib.load('/Users/vicentcaselles/work/research/project_MARCOS/Multiple-Sclerosis-TIMILS/subj5/flair_bfc_filled_NeuroMorph_Parcellation_cleaned.nii.gz')
-    data = torch.from_numpy(np.asarray(label.dataobj))[None]
-    transformed = spatial_transf(**{'seg': data})['seg'][0].numpy().astype(np.uint16)
+    shape = (4, 128, 128, 128)
+    seg = torch.randint(0, 6, shape)
 
-    nib.save(nib.Nifti1Image(transformed, affine=label.affine), 'test_1.nii.gz')
+    try:
+        spatial_transf(seg=seg)
+    except Exception as e:
+        raise
+
+    # print(spatial_transf.sample_random_deformation_field(4, (128, 128, 128), 'cpu', torch.float32).shape)
+    # print(spatial_transf.create_affine_matrix(4, (128, 128, 128)))
+
+    # label = nib.load('/Users/vicentcaselles/work/research/project_MARCOS/Multiple-Sclerosis-TIMILS/subj5/flair_bfc_filled_NeuroMorph_Parcellation_cleaned.nii.gz')
+    # data = torch.from_numpy(np.asarray(label.dataobj))[None]
+    # transformed = spatial_transf(**{'seg': data})['seg'][0].numpy().astype(np.uint16)
+
+    # nib.save(nib.Nifti1Image(transformed, affine=label.affine), 'test_1.nii.gz')

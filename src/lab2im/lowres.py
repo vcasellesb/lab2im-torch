@@ -132,7 +132,7 @@ class LowResolutionTransform(base.BaseTransform):
             # we cannot simulate a isotropic resolution where the last dimension is < 3. mm
             lbds = torch.max(input_resolution).item()
             ubds = max(lbds, self.iso_ubds)
-            return sample.sample_uniform(1, lbds, ubds).repeat(ndim)
+            return torch.empty(1).uniform_(lbds, ubds).repeat(ndim)
 
         if mode == "aniso":
             aniso_dim = self.aniso_dim if self.aniso_dim is not None else \
@@ -141,7 +141,7 @@ class LowResolutionTransform(base.BaseTransform):
             aniso_resolution = input_resolution.clone()
             lbds = aniso_resolution[aniso_dim].item()
             ubds = max(lbds, self.aniso_ubds)
-            aniso_resolution[aniso_dim] = sample.sample_uniform(1, lbds, ubds).item()
+            aniso_resolution[aniso_dim] = torch.empty(1).uniform_(lbds, ubds)
             return aniso_resolution
 
         lbds = input_resolution.clone()
@@ -168,56 +168,69 @@ class LowResolutionTransform(base.BaseTransform):
         return sigma
 
     def get_parameters(self, data):
-        image = data.get(self.image_key)
-        spatial_dims = image.ndim-1
+        img = data.get(self.image_key)
+        B, C, *spatial_shape = img.shape
+        n_spatial_dims = len(spatial_shape)
+
         input_resolution = data.get('input_resolution')
         if input_resolution is None:
-            input_resolution = self.get_default_input_resolution(spatial_dims)
+            input_resolution = self.get_default_input_resolution(n_spatial_dims)
         else:
             input_resolution = torch.as_tensor(input_resolution)
 
-        nchannels = image.shape[0]
-        sigmas, acquisition_resolutions = [], []
-        for _ in range(nchannels):
-            acquisition_resolution = self.sample_resolution(input_resolution)
-            thickness = sample.sample_uniform(spatial_dims, input_resolution, acquisition_resolution)
-            gaussian_blurring_sigma = self.get_gaussian_blurring_sigma(input_resolution, acquisition_resolution, thickness)
-            sigmas.append(gaussian_blurring_sigma)
-            acquisition_resolutions.append(acquisition_resolution)
-        return {'sigmas': sigmas, 'acquisition_resolutions': acquisition_resolutions}
+        batch_sigmas, batch_acquisition_resolutions = [], []
+        for _ in range(B):
+            channel_sigmas, channel_resolutions = [], []
+            for _ in range(C):
+                acquisition_resolution = self.sample_resolution(input_resolution)
+                thickness = sample.sample_uniform(n_spatial_dims, input_resolution, acquisition_resolution)
+                gaussian_blurring_sigma = self.get_gaussian_blurring_sigma(input_resolution, acquisition_resolution, thickness)
+                channel_sigmas.append(gaussian_blurring_sigma)
+                channel_resolutions.append(acquisition_resolution)
 
-    def apply(self, data, **params: list):
-        image = data.get(self.image_key)
-        _, *spatial_shape = image.shape
-        spatial_dims = len(spatial_shape)
+            batch_sigmas.append(channel_sigmas)
+            batch_acquisition_resolutions.append(channel_resolutions)
+
+        return {'sigmas': batch_sigmas, 'acquisition_resolutions': batch_acquisition_resolutions}
+
+    def apply(self, data, **params: list[list]):
+        img = data.get(self.image_key)
+        B, C, *spatial_shape = img.shape
+        n_spatial_dims = len(spatial_shape)
 
         input_resolution = data.get('input_resolution')
         if input_resolution is None:
-            input_resolution = self.get_default_input_resolution(spatial_dims)
+            input_resolution = self.get_default_input_resolution(n_spatial_dims)
         else:
             input_resolution = torch.as_tensor(input_resolution)
 
         spatial_shape_as_tensor = torch.as_tensor(spatial_shape)
 
-        interpolation_mode = self.interpolate_mode[spatial_dims]
-        out = torch.zeros_like(image)
-        for c, (gaussian_sigmas_per_dim, acquisition_resolution) in enumerate(zip(
+        interpolation_mode = self.interpolate_mode[n_spatial_dims]
+
+        out = torch.zeros_like(img)
+        for b, (gaussian_sigmas_per_channel, acquisition_resolutions_per_channel) in enumerate(zip(
             params.get('sigmas'), params.get('acquisition_resolutions')
         )):
-            channel_data = image[c].clone().unsqueeze(0)
-            for d in range(spatial_dims):
-                sigma = gaussian_sigmas_per_dim[d].item()
-                if sigma > self.eps:
-                    channel_data = blur_dimension(channel_data, sigma, d, spatial_dims=spatial_dims)
+            for c, (gaussian_sigmas_per_dim, acquisition_resolution) in enumerate(zip(
+                gaussian_sigmas_per_channel, acquisition_resolutions_per_channel
+            )):
+                # Supposedly, no need to clone as interpolate, pad in blur_dimension
+                # do not modify data inplace
+                channel_data = img[b, c].unsqueeze(0)
+                for d in range(n_spatial_dims):
+                    sigma = gaussian_sigmas_per_dim[d].item()
+                    if sigma > self.eps:
+                        channel_data = blur_dimension(channel_data, sigma, d, spatial_dims=n_spatial_dims)
 
-            down_shape = (spatial_shape_as_tensor * input_resolution / acquisition_resolution).long()
-            down_shape = torch.maximum(down_shape, torch.ones_like(down_shape)).tolist()
-            channel_data = F.interpolate(
-                channel_data[None], size=down_shape, mode='nearest'
-            )
-            out[c] = F.interpolate(
-                channel_data, size=spatial_shape, mode=interpolation_mode, align_corners=False
-            )[0, 0]
+                down_shape = (spatial_shape_as_tensor * input_resolution / acquisition_resolution).long()
+                down_shape = torch.maximum(down_shape, torch.ones_like(down_shape)).tolist()
+                channel_data = F.interpolate(
+                    channel_data[None], size=down_shape, mode='nearest'
+                )
+                out[b, c] = F.interpolate(
+                    channel_data, size=spatial_shape, mode=interpolation_mode, align_corners=False
+                )[0, 0]
 
         data[self.image_key] = out
         return data
@@ -225,8 +238,8 @@ class LowResolutionTransform(base.BaseTransform):
 
 
 if __name__ == "__main__":
-    input_shape = (2, 128, 140, 120)
-    data = torch.randn(input_shape)
-    LowRes = LowResolutionTransform(3., 5., None, 0.25, 0.25, 0.30, 0.25)
-    out = LowRes(im=data, input_resolution=[1., 1., 1.])
+    input_shape = (2, 2, 128, 140, 120)
+    data = torch.randn(input_shape, device='mps')
+    LowRes = LowResolutionTransform(3., 5., None, 0.25, 0.25, 0.25, 0.25)
+    out = LowRes(im=data, input_resolution=[1., 1., 1.])['im']
     assert list(out.shape[1:]) == list(input_shape[1:])

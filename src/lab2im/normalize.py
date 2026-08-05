@@ -46,7 +46,7 @@ class NormalizationTransform(BaseTransform):
 
     def apply(self, data, **params):
         img = data[self.image_key]
-        data[self.image_key] = self.fn(img, tuple(range(1, img.ndim)))
+        data[self.image_key] = self.fn(img, tuple(range(2, img.ndim)))
         return data
 
 

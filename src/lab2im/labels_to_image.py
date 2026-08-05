@@ -11,7 +11,6 @@ from . import (
 
 from .gen_params import GenerationParams
 
-from .base import RandomTransform
 from .compose import ComposeTransforms
 
 
@@ -49,21 +48,22 @@ class LabelsToImage:
             stds=generation_parameters.stds,
             num_channels=generation_parameters.num_channels,
             means_bounds=generation_parameters.means_bounds,
-            stds_bounds=generation_parameters.stds_bounds
+            stds_bounds=generation_parameters.stds_bounds,
+            p_black_background=generation_parameters.p_black_background,
+            p_dark_background=generation_parameters.p_dark_background
         ))
 
         transforms.append(bf.BiasFieldTransform(
             std_bounds=generation_parameters.bias_field_std_bounds,
             small_bias_field_shape=generation_parameters.small_bias_field_shape,
             small_bias_field_factor=generation_parameters.small_bias_field_factor,
-            same_bias_field_per_channel=generation_parameters.same_bias_field_per_channel
+            same_bias_field_per_channel=generation_parameters.same_bias_field_per_channel,
+            p=generation_parameters.p_bias_field
         ))
 
-        transforms.append(RandomTransform(
-            noise.NoiseAdditionTransform(
-                noise_std_bounds=generation_parameters.noise_std_bounds,
-                equal_for_all_channels=generation_parameters.noise_equal_for_all_channels
-            ),
+        transforms.append(noise.NoiseAdditionTransform(
+            noise_std_bounds=generation_parameters.noise_std_bounds,
+            same_std_per_channel=generation_parameters.same_noise_std_per_channel,
             p=generation_parameters.p_noise
         ))
 
@@ -77,7 +77,9 @@ class LabelsToImage:
         # now, since image is strictly in positive values, we can apply gamma
         if generation_parameters.gamma_std:
             transforms.append(gamma.GammaTransform(
-                generation_parameters.gamma_std
+                generation_parameters.gamma_std,
+                same_gamma_per_channel=generation_parameters.same_gamma_per_channel,
+                p=generation_parameters.p_gamma
             ))
 
         transforms.append(lowres.LowResolutionTransform(

@@ -14,7 +14,7 @@ class GenerationParams:
     rotation_bounds: UniformBounds = (-15 * math.pi / 180, 15 * math.pi / 180)
     scaling_bounds: UniformBounds = (0.8, 1.2)
     shearing_bounds: UniformBounds = (-0.02, 0.02)
-    translation_bounds: UniformBounds = (-15, 15) # I would like to change this
+    translation_bounds: UniformBounds = (-0.1, 0.1) # these are in [-1, 1] space
     ## Nonlin:
     svf_std_bounds: UniformBounds = (0, 4.)
     small_svf_size: _ShapeLike | None = None
@@ -35,21 +35,25 @@ class GenerationParams:
     num_channels: int = 1
     means_bounds: UniformBounds = (0, 250)
     stds_bounds: UniformBounds = (0, 30)
+    p_black_background: float = 0.05
+    p_dark_background: float = 0.25
 
     # Bias field parameters
     bias_field_std_bounds: UniformBounds = (0, 0.7)
     small_bias_field_shape: _ShapeLike = None
     small_bias_field_factor: float | ty.Sequence[float] = 0.025
     same_bias_field_per_channel: bool = False
+    p_bias_field: float = 0.95
 
     # Gaussian Noise
     noise_std_bounds: UniformBounds = (0, 15)
-    noise_equal_for_all_channels: bool = False
+    same_noise_std_per_channel: bool = False
     p_noise: float = 0.95
 
-    normalization_method: ty.Literal['zscore', 'nonorm', 'minmax'] = 'minmax'
-
+    # Gamma
     gamma_std: float = 0.5
+    same_gamma_per_channel: bool = False
+    p_gamma: float = 1.
 
     # Low resolution simulation
     isotropic_upper_bounds: float = 4.
@@ -59,3 +63,5 @@ class GenerationParams:
     prob_isotropic: float = 0.25
     prob_anisotropic: float = 0.5
     prob_fully_random: float = 0.2
+
+    normalization_method: ty.Literal['zscore', 'nonorm', 'minmax'] = 'minmax'

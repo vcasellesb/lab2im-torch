@@ -22,12 +22,12 @@ def convert_grid_to_grid_for_grid_sample(grid: torch.Tensor, original_shape, ind
 
 def get_permutation_mappings(spatial_shape) -> tuple[tuple, tuple]:
     """
-    Given a spatial shape of [H W D], the deformation grid shape will be [H W D 3].
+    Given a spatial shape of [B H W D], the deformation grid shape will be [B H W D 3].
 
-    This function provides the tuples to be passed on to torch.Tensor.permute to map from [H W D 3] to [3 H W D],
+    This function provides the tuples to be passed on to torch.Tensor.permute to map from [B H W D 3] to [B 3 H W D],
     as required by `grid_sample` or `interpolate`.
     """
     ndim = len(spatial_shape)
-    fwd_map = (ndim, *list(range(ndim)))
-    bwd_map = (*list(range(1, ndim+1)), 0)
+    fwd_map = (0, ndim+1, *list(range(1, ndim+1))) # 0 4 1 2 3
+    bwd_map = (0, *list(range(2, ndim+2)), 1) # 0 2 3 4 1
     return fwd_map, bwd_map
