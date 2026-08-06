@@ -21,13 +21,14 @@ class FlipTransform(BaseTransform):
 
         # I am so fucking stupid...
         axis_map = {'L': 'R', 'R': 'R', 'P': 'A', 'A': 'A', 'I': 'S', 'S': 'S'}
-        allowed_axes_values = axis_map.keys()
-        if any(ax not in allowed_axes_values for ax in flip_axes):
+        try:
+            flip_axes = tuple(axis_map[ax] for ax in flip_axes)
+        except KeyError as e:
             msg = (
-                f'Got unrecognized flip_axes values. The allowed values are: {" ".join(allowed_axes_values)}.'
+                f'Got unrecognized flip_axes values. The allowed values are: {" ".join(axis_map.keys())}.'
                 f'\nGot the following values: {" ".join(flip_axes)}'
             )
-            raise ValueError(msg)
+            raise ValueError(msg) from e
 
         self.flip_axes = flip_axes
         self.axis_map = axis_map
@@ -54,8 +55,9 @@ class FlipTransform(BaseTransform):
         )
 
 
-    def get_parameters(self, data: dict):
+    def get_parameters(self, data):
         seg = data[self.segmentation_key]
+        B = seg.shape[0]
 
         # by default assume that the segmentation is in RAS. This is not good, I know.
         ax_codes = data.get('axis_codes')
@@ -63,12 +65,18 @@ class FlipTransform(BaseTransform):
             warnings.warn('axis_codes not provided. Assuming input data is in RAS orientation.')
             ax_codes = tuple('RAS')
 
-        candidate_axes = [ax_codes.index(self.axis_map[v]) for v in self.flip_axes]
+        # We have to map the input ax_codes, dummy
+        try:
+            ax_codes = tuple(self.axis_map[ax] for ax in ax_codes)
+        except KeyError as e:
+            raise ValueError(f'Unrecognized input axis codes. Got {ax_codes}, expected:\n{self.axis_map.keys()}') from e
+
+        candidate_axes = [ax_codes.index(v) for v in self.flip_axes]
 
         lut = swap_labels = None
-        flip = torch.rand(len(candidate_axes)) < self.p_per_axis
-        if not torch.any(flip):
-            return {'flip_axes': torch.tensor([]), 'lut': lut, 'swap_labels': swap_labels}
+        flip = torch.rand(B, len(candidate_axes)) < self.p_per_axis
+        if not flip.any():
+            return {'flip_axes': None, 'lut': lut, 'swap_labels': swap_labels}
 
         # if right/left labels have not been specified or we do an odd number of flips –
         # e.g. two flips is essentially doing a 180 rotation – therefore we no need to swap labels
@@ -76,10 +84,11 @@ class FlipTransform(BaseTransform):
         right_labels = self.right_labels
         left_labels = self.left_labels
         has_lateral_labels = (
-            len(right_labels) > 0 and len(left_labels) > 0
+            torch.as_tensor(len(right_labels) > 0 and len(left_labels) > 0).repeat(B)
         )
-        swap_labels = has_lateral_labels and torch.sum(flip).item() % 2 != 0
-        if swap_labels:
+        swap_labels = has_lateral_labels & (flip.sum(dim=-1) % 2 != 0)
+        # if any of the batch elements requires label swapping, create lut
+        if swap_labels.any():
             # we construct lut
             seg_vals = torch.unique(seg.ravel())
             max_label = self.get_max_label(seg_vals)
@@ -89,22 +98,30 @@ class FlipTransform(BaseTransform):
             lut[right_labels] = left_labels
             lut[left_labels] = right_labels
 
-        flip_axes = torch.as_tensor([candidate_axes[i] for i in range(len(candidate_axes)) if flip[i]], dtype=torch.long)
+        flip_axes = [
+            [candidate_axes[i] for i in range(len(candidate_axes)) if flip[b][i]]
+            for b in range(B)
+        ]
         return {'flip_axes': flip_axes, 'lut': lut, 'swap_labels': swap_labels}
 
 
     def apply(self, data, **params):
-        flip_axes: torch.Tensor = params.get('flip_axes')
-        if len(flip_axes) == 0:
+        flip_axes = params['flip_axes']
+        if flip_axes is None:
             return data
-        seg = data[self.segmentation_key]
-        if params.get('swap_labels'):
-            lut = params.get('lut')
-            seg = seg.long()
-            seg = lut[seg]
 
-        flip_axes = (flip_axes + 1).long().tolist()
-        data[self.segmentation_key] = torch.flip(seg, flip_axes)
+        seg = data[self.segmentation_key].clone()
+        lut = params['lut']
+        if lut is not None:
+            swap_labels = params['swap_labels']
+            seg[swap_labels] = lut[seg[swap_labels]]
+
+        for b in range(seg.shape[0]):
+            these_flip_axes = flip_axes[b]
+            if len(these_flip_axes):
+                seg[b] = torch.flip(seg[b], dims=these_flip_axes)
+
+        data[self.segmentation_key] = seg
         return data
 
 
