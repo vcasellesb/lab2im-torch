@@ -113,6 +113,7 @@ class FlipTransform(BaseTransform):
         seg = data[self.segmentation_key].clone()
         lut = params['lut']
         if lut is not None:
+            seg = seg.long()
             swap_labels = params['swap_labels']
             seg[swap_labels] = lut[seg[swap_labels]]
 
