@@ -225,8 +225,11 @@ class LowResolutionTransform(base.BaseTransform):
 
                 down_shape = (spatial_shape_as_tensor * input_resolution / acquisition_resolution).long()
                 down_shape = torch.maximum(down_shape, torch.ones_like(down_shape)).tolist()
+                # VERY IMPORTANT
+                # Run nearest-exact, otherwise we will have shifts due to a well-known issue with torch nearest
+                # see: https://github.com/pytorch/pytorch/issues/34808
                 channel_data = F.interpolate(
-                    channel_data[None], size=down_shape, mode='nearest'
+                    channel_data[None], size=down_shape, mode='nearest-exact'
                 )
                 out[b, c] = F.interpolate(
                     channel_data, size=spatial_shape, mode=interpolation_mode, align_corners=False
