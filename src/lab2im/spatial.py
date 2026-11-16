@@ -206,21 +206,15 @@ class SpatialTransform(BaseTransform):
         small_svf = (
             torch.randn(small_svf_size, dtype=dtype, device=device) * std
         )
-        # def zoom(data: torch.Tensor, size, mode: str = 'trilinear'):
-        #     *spatial_shape, ndim = data.shape
-        #     permute_fwd, permute_bwd = get_permutation_mappings(spatial_shape)
-        #     # bring num dimensions/channels to front of tensor and make 5D to appease torch's interpolate
-        #     data = data.permute(permute_fwd)[None]
-        #     data = F.interpolate(data, size=size, mode=mode, align_corners=False)[0]
-        #     return data.permute(permute_bwd)
+
         # Before I intiialized small_svf as [x, y, z, ndims]
         # now initialize it directly as [ndims, x, y, z] (as interpolate requires) and then bring it to what grid_sample requires
         svf_full_size = F.interpolate(small_svf, size=spatial_shape, mode=self.mapping_zoom[ndim], align_corners=False)
         svf_full_size = svf_full_size.permute(0, *list(range(2, ndim+2)), 1) # [B C H W D] -> [B H W D C]
 
-        # get identity grid and duplicate it B times
-        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype)
-        identity_grid = identity_grid.unsqueeze(0).repeat(B, *tuple(1 for _ in range(ndim+1)))
+        # get identity grid and make it 5D, allow it to broadcast w svf along the batch dimension in sss
+        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype).unsqueeze(0)
+
         # from Gemini: use trilinear interpolation and border padding mode for interpolating
         # the deformation field. padding = border essentially means that points outside of original
         # grid are given the value of the border/edge
@@ -260,9 +254,9 @@ class SpatialTransform(BaseTransform):
         # do not generate a SVF inheriting dtype from a segmentation, dummy
         dtype = torch.float32
 
-        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype)
-        # turn from H W D, 3 to B H W D 3
-        identity_grid = identity_grid.unsqueeze(0).repeat(B, *tuple(1 for _ in range(len(spatial_shape)+1)))
+        # turn from H W D 3 to 1 H W D 3
+        # avoid repeating B times, instead allow it to broadcast through batch dimension
+        identity_grid = self._get_identity_grid(spatial_shape).to(device=device, dtype=dtype).unsqueeze(0)
 
         offsets = self.sample_random_deformation_field(B, spatial_shape, device, dtype)
         # we subtract the mean displacement field so that its mean is 0
